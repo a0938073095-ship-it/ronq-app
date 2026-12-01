@@ -1,0 +1,19 @@
+name: Prepare Ronq Android release
+on:
+  push:
+    paths:
+      - .github/workflows/prepare-release.yml
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view v2.3.0 >/dev/null 2>&1; then
+            gh release create v2.3.0 --draft --target "$GITHUB_SHA" --title "رونق السكني 2.3.0" --notes "تطبيق رونق السكني لأجهزة أندرويد."
+          fi
