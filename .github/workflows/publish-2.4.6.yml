@@ -1,0 +1,41 @@
+name: Publish signed Rawnaq Android 2.4.6
+on:
+  push:
+    branches: [release-2.4.6]
+    paths: ['.github/workflows/publish-2.4.6.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: rawnaq-public-release-2.4.6
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify exact signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cat release-parts/part-*.bin > dist/Rawnaq-Housing-2.4.6.zip
+          printf '%s\n' '45cfaa71c65d244052449c89b76fefef297ffd067f83997cb9ba7ef875afb911  dist/Rawnaq-Housing-2.4.6.zip' | sha256sum --check
+          unzip -p dist/Rawnaq-Housing-2.4.6.zip Rawnaq-Housing-2.4.6.apk > dist/Rawnaq-Housing-2.4.6.apk
+          printf '%s\n' '7f8baa9aaad039bba4bfd1e822933c1f11fbda0794c6f0456bca0929de310ccb  dist/Rawnaq-Housing-2.4.6.apk' | sha256sum --check
+          test "$(stat -c%s dist/Rawnaq-Housing-2.4.6.apk)" = 28277421
+      - name: Publish release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view v2.4.6 >/dev/null 2>&1; then
+            echo 'A release with this tag exists; refusing to overwrite.'
+            exit 1
+          fi
+          gh release create v2.4.6 dist/Rawnaq-Housing-2.4.6.apk --draft --target "$GITHUB_SHA" --title "رونق السكني 2.4.6" --notes "تطبيق رونق السكني لأجهزة أندرويد. يتيح تحديث صور الواجهة ومعرض الصور تلقائيًا عبر الإنترنت بعد تثبيت هذا الإصدار مرة واحدة."
+          gh release edit v2.4.6 --draft=false --latest
+          gh release view v2.4.6 --json url,tagName,isDraft,assets
