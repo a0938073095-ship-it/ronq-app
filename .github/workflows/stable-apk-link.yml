@@ -1,0 +1,47 @@
+name: Keep Ronq APK download link stable
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stable-apk-link.yml']
+  release:
+    types: [published]
+  schedule:
+    - cron: '12 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ronq-stable-apk-link
+  cancel-in-progress: false
+jobs:
+  alias:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Add stable APK name without changing original
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          gh api "repos/$GH_REPO/releases/latest" > "$work/release.json"
+          tag="$(jq -er .tag_name "$work/release.json")"
+          if jq -e 'any(.assets[]; .name == "Ronq.apk" and .state == "uploaded")' "$work/release.json" > /dev/null; then
+            echo "Stable APK already present in $tag"
+            exit 0
+          fi
+          count="$(jq '[.assets[] | select(.state == "uploaded" and (.name | ascii_downcase | endswith(".apk")))] | length' "$work/release.json")"
+          if [[ "$count" != 1 ]]; then
+            echo "Expected exactly one uploaded APK in the latest release; found $count. No changes were made."
+            exit 1
+          fi
+          name="$(jq -er '.assets[] | select(.state == "uploaded" and (.name | ascii_downcase | endswith(".apk"))) | .name' "$work/release.json")"
+          digest="$(jq -er '.assets[] | select(.state == "uploaded" and (.name | ascii_downcase | endswith(".apk"))) | .digest' "$work/release.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh release download "$tag" --repo "$GH_REPO" --pattern "$name" --output "$work/Ronq.apk"
+          printf '%s  %s\n' "${digest#sha256:}" "$work/Ronq.apk" | sha256sum --check
+          gh release upload "$tag" "$work/Ronq.apk" --repo "$GH_REPO"
+          gh api "repos/$GH_REPO/releases/latest" | jq -e --arg digest "$digest" 'any(.assets[]; .name == "Ronq.apk" and .state == "uploaded" and .digest == $digest)'
