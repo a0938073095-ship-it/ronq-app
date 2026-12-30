@@ -71,17 +71,13 @@ jobs:
             exit 0
           fi
           test "$latest" = "$OLD_TAG"
-          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
-          else
-            gh release create "$TAG" --repo "$GH_REPO" --draft --target "$GITHUB_SHA" --title "رونق السكني 2.4.10" --notes "تحديث 2.4.10: دليل الشقق حسب الكتلة وحالة البيع، عدادات المتاح والمباع والمحجوز، حفظ آخر البيانات العامة للعمل دون اتصال بعد أول مزامنة، وتحديث تلقائي عند الاتصال. يحتاج إلى تثبيت هذا الإصدار مرة واحدة."
-          fi
-          gh release upload "$TAG" Rawnaq-Housing-2.4.10.apk Ronq.apk --repo "$GH_REPO" --clobber
-          gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/new-release.json"
-          jq -e '.draft == true' "$RUNNER_TEMP/new-release.json" >/dev/null
+          # Draft releases do not yet resolve through the public tag endpoint.
+          # Use the exact verified draft ID instead; do not replace its assets.
+          id=503387027
+          gh api "repos/$GH_REPO/releases/$id" > "$RUNNER_TEMP/new-release.json"
+          jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' "$RUNNER_TEMP/new-release.json" >/dev/null
           verify_assets < "$RUNNER_TEMP/new-release.json"
           test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$OLD_TAG"
-          id=$(jq -er .id "$RUNNER_TEMP/new-release.json")
           gh api --method PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f make_latest=true >/dev/null
           gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest.json"
           jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false' "$RUNNER_TEMP/latest.json"
