@@ -1,0 +1,89 @@
+name: Publish verified Rawnaq Housing 2.4.10
+on:
+  push:
+    branches: [release-2.4.10]
+    paths:
+      - 'release-payload/2.4.10/**'
+      - '.github/workflows/publish-2.4.10.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: rawnaq-official-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      APK_SHA: 50529437e491daa0bee461a6419865a16c58d1cdb55c31abd1577d522cf857f5
+      APK_SIZE: '28875950'
+      TAG: v2.4.10
+      OLD_TAG: v2.4.6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct and validate the exact signed APK
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          src=Path('release-payload/2.4.10')
+          manifest=json.loads((src/'manifest.json').read_text())
+          data=b''
+          for p in manifest['parts']:
+              part=(src/p['name']).read_bytes()
+              assert len(part)==p['size']
+              assert hashlib.sha256(part).hexdigest()==p['sha256']
+              data+=part
+          assert len(data)==int(os.environ['APK_SIZE'])
+          assert hashlib.sha256(data).hexdigest()==os.environ['APK_SHA']
+          Path('Rawnaq-Housing-2.4.10.apk').write_bytes(data)
+          Path('Ronq.apk').write_bytes(data)
+          print('Verified exact signed file and stable alias.')
+          PY
+      - name: Verify Android version and original release signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -x "$signer"
+          "$(dirname "$signer")/aapt" dump badging Ronq.apk | grep "package: name='com.example.rawnaq_housing' versionCode='29' versionName='2.4.10'"
+          gh release download "$OLD_TAG" --repo "$GH_REPO" --pattern Ronq.apk --output "$RUNNER_TEMP/old.apk"
+          printf '%s  %s\n' '7f8baa9aaad039bba4bfd1e822933c1f11fbda0794c6f0456bca0929de310ccb' "$RUNNER_TEMP/old.apk" | sha256sum -c
+          fingerprint() { "$signer" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}'; }
+          old=$(fingerprint "$RUNNER_TEMP/old.apk")
+          new=$(fingerprint Ronq.apk)
+          test -n "$old" && test "$old" = "$new"
+          echo "Signing certificates match."
+      - name: Upload both filenames to a verified draft, then publish as latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_assets() {
+            jq -e --arg digest "sha256:$APK_SHA" --argjson size "$APK_SIZE" '(.assets | length) == 2 and all(.assets[]; .state == "uploaded" and .size == $size and .digest == $digest) and any(.assets[]; .name=="Ronq.apk") and any(.assets[]; .name=="Rawnaq-Housing-2.4.10.apk")' >/dev/null
+          }
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if [[ "$latest" == "$TAG" ]]; then
+            gh api "repos/$GH_REPO/releases/latest" | verify_assets
+            echo "Verified requested release is already latest."
+            exit 0
+          fi
+          test "$latest" = "$OLD_TAG"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$TAG" --repo "$GH_REPO" --draft --target "$GITHUB_SHA" --title "رونق السكني 2.4.10" --notes "تحديث 2.4.10: دليل الشقق حسب الكتلة وحالة البيع، عدادات المتاح والمباع والمحجوز، حفظ آخر البيانات العامة للعمل دون اتصال بعد أول مزامنة، وتحديث تلقائي عند الاتصال. يحتاج إلى تثبيت هذا الإصدار مرة واحدة."
+          fi
+          gh release upload "$TAG" Rawnaq-Housing-2.4.10.apk Ronq.apk --repo "$GH_REPO" --clobber
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > "$RUNNER_TEMP/new-release.json"
+          jq -e '.draft == true' "$RUNNER_TEMP/new-release.json" >/dev/null
+          verify_assets < "$RUNNER_TEMP/new-release.json"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$OLD_TAG"
+          id=$(jq -er .id "$RUNNER_TEMP/new-release.json")
+          gh api --method PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f make_latest=true >/dev/null
+          gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest.json"
+          jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false' "$RUNNER_TEMP/latest.json"
+          verify_assets < "$RUNNER_TEMP/latest.json"
+          echo "Published exact verified APK through the permanent Ronq.apk link."
